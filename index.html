@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Queen Latifah · Live Hub</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #000; overflow: hidden;
+      font-size: 0; line-height: 0; user-select: none;
+    }
+    .video-hub {
+      position: fixed; top: 0; left: 0;
+      width: 100vw; height: 100vh;
+      background: #000; border: none; outline: none;
+      z-index: 1;
+    }
+    .video-hub iframe {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      border: 0; outline: 0; display: block; background: #000;
+    }
+    /* Cover the YouTube top title bar (mobile embed header) */
+    .cover-top {
+      position: fixed; top: 0; left: 0;
+      width: 100vw; height: 64px;
+      background: #000;
+      z-index: 10;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="video-hub">
+    <div id="player"></div>
+  </div>
+  <div class="cover-top"></div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    var VIDEOS_FILE = 'videos.txt';
+    var videoIds = [];
+    var lastIndex = -1;
+    var player = null;
+    var apiReady = false;
+    var playerReady = false;
+    var loaded = false;
+    var currentVideoId = null;
+
+    function loadYouTubeIframeAPI() {
+      if (window.YT && window.YT.Player) {
+        window.onYouTubeIframeAPIReady();
+        return;
+      }
+      var tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      tag.onerror = function () { console.warn('YouTube IFrame API failed'); };
+      document.head.appendChild(tag);
+    }
+
+    window.onYouTubeIframeAPIReady = function () {
+      apiReady = true;
+      createPlayer();
+    };
+
+    function extractVideoId(url) {
+      if (!url) return null;
+      url = url.trim();
+      if (!url) return null;
+      if (/^[A-Za-z0-9_-]{11}$/.test(url)) return url;
+      var patterns = [
+        /[?&]v=([A-Za-z0-9_-]{11})/,
+        /youtu\.be\/([A-Za-z0-9_-]{11})/,
+        /embed\/([A-Za-z0-9_-]{11})/,
+        /shorts\/([A-Za-z0-9_-]{11})/,
+        /\/v\/([A-Za-z0-9_-]{11})/
+      ];
+      for (var i = 0; i < patterns.length; i++) {
+        var m = url.match(patterns[i]);
+        if (m && m[1]) return m[1];
+      }
+      return null;
+    }
+
+    function loadVideoList(callback) {
+      fetch(VIDEOS_FILE, { cache: 'no-store' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        })
+        .then(function (text) {
+          var lines = text.split(/\r?\n/);
+          var ids = [];
+          for (var i = 0; i < lines.length; i++) {
+            var id = extractVideoId(lines[i]);
+            if (id) ids.push(id);
+          }
+          if (ids.length === 0) throw new Error('No valid YouTube URLs');
+          var seen = {};
+          videoIds = ids.filter(function (id) {
+            if (seen[id]) return false;
+            seen[id] = true;
+            return true;
+          });
+          loaded = true;
+          console.log('Loaded ' + videoIds.length + ' videos');
+          if (callback) callback();
+        })
+        .catch(function (err) {
+          console.warn('videos.txt error:', err.message);
+          videoIds = ['f8cHxydDb7o', '2q3DMZkEnjM', '6T1y0_9X8sE', 'lB1Jx4b5R8o', '3JZ_D3ELwOQ'];
+          loaded = true;
+          if (callback) callback();
+        });
+    }
+
+    function createPlayer() {
+      player = new YT.Player('player', {
+        width: '100%',
+        height: '100%',
+        videoId: '',
+        playerVars: {
+          autoplay: 1,
+          mute: 1,
+          controls: 0,
+          showinfo: 0,
+          rel: 0,
+          iv_load_policy: 3,
+          modestbranding: 1,
+          disablekb: 1,
+          fs: 0,
+          enablejsapi: 1,
+          playsinline: 1,
+          origin: window.location.origin || ''
+        },
+        events: {
+          'onReady': onPlayerReady,
+          'onStateChange': onPlayerStateChange,
+          'onError': onPlayerError
+        }
+      });
+    }
+
+    function onPlayerReady() {
+      playerReady = true;
+      try {
+        player.mute();
+        player.setVolume(0);
+      } catch (e) {}
+      if (loaded && videoIds.length > 0) {
+        playRandom();
+      } else if (!loaded) {
+        loadVideoList(function () { playRandom(); });
+      }
+    }
+
+    function pickRandomIndex() {
+      if (videoIds.length <= 1) return 0;
+      var idx;
+      do {
+        idx = Math.floor(Math.random() * videoIds.length);
+      } while (idx === lastIndex);
+      return idx;
+    }
+
+    function playRandom() {
+      if (!player || videoIds.length === 0) return;
+      var idx = pickRandomIndex();
+      lastIndex = idx;
+      currentVideoId = videoIds[idx];
+      try {
+        // Always mute before loading so mobile autoplay is allowed
+        player.mute();
+        player.setVolume(0);
+        player.loadVideoById({ videoId: currentVideoId, startSeconds: 0 });
+        player.playVideo();
+      } catch (e) {
+        console.warn('playRandom error:', e);
+        setTimeout(playRandom, 1000);
+      }
+    }
+
+    function onPlayerStateChange(event) {
+      // 0 = ENDED -> next random
+      if (event.data === 0) {
+        playRandom();
+      }
+      // 5 = CUED, 1 = PLAYING, 3 = BUFFERING — if buffering stuck, ensure playing
+      if (event.data === 5) {
+        try { player.playVideo(); } catch (e) {}
+      }
+    }
+
+    function onPlayerError(event) {
+      console.warn('Player error:', event.data);
+      setTimeout(playRandom, 500);
+    }
+
+    function boot() {
+      loadVideoList(function () {
+        if (apiReady && !player) createPlayer();
+        else if (player && playerReady) playRandom();
+      });
+      loadYouTubeIframeAPI();
+    }
+
+    if (document.readyState === 'complete') boot();
+    else window.addEventListener('load', boot);
+
+    document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+    document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    document.addEventListener('keydown', function (e) { e.preventDefault(); return false; });
+  })();
+  </script>
+</body>
+</html>
